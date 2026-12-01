@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
   - Remove support for 3.10
 - Added .tif to the default download extensions, alongside .tiff
 ### Fixed
+- Raise a clear error when --start-date is later than --end-date instead of an opaque HTTP 400 from CMR [145](https://github.com/podaac/data-subscriber/issues/145)
 - CMR granule search now retries with backoff on HTTP 429 (rate limited), not only HTTP 500
 - **PODAAC-6303 (issues/167)**
   - Fixed issue where -gr and -sd/-ed (temporal) cannot be used together as a query
