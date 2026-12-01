@@ -66,7 +66,7 @@ jobs:
       shell: bash
       run: |
         poetry config virtualenvs.in-project true
-        poetry env use "${{ matrix.python-version }}"
+        poetry env use python
         poetry run python --version
     - name: Cache virtualenv
       uses: actions/cache@v4
@@ -111,7 +111,7 @@ jobs:
       shell: bash
       run: |
         poetry config virtualenvs.in-project true
-        poetry env use "${{ matrix.python-version }}"
+        poetry env use python
         poetry run python --version
     - name: Cache virtualenv
       uses: actions/cache@v4
@@ -161,7 +161,7 @@ jobs:
       shell: bash
       run: |
         poetry config virtualenvs.in-project true
-        poetry env use "${{ matrix.python-version }}"
+        poetry env use python
         poetry run python --version
     - name: Cache virtualenv
       uses: actions/cache@v4
