@@ -3,9 +3,34 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 
-## [Unreleased]
+## [1.16.0]
+
+### Added
+- **(issues/171)** - updated dry-run information to be less confusing.
+- **(issues/158)**
+  - Added UAT Flag for interacting with cmr UAT. Harmony UAT is not supported, and calls to "--subset" in UAT will not be executed.
+- **(issues/144)** - fixed typo in DOI generation when CMR "Authority" field ended with a "/" character.
+- Added error messages to inform user if .harmony file is formatted incorrectly or missing a key
+- **PODAAC-6302 (issues/137)**
+  - Added small notification when `-gr` is being used but 0 granules are returned
+- Added python versions 3.11 to supported builds
+- **PODAAC-6756 (issues/181)**
+  - Validate and added support for 3.12 and 3.13
+  - Remove support for 3.8 and 3.9
+- **(issues/175)**
+  - Changed authentication flow to use earthaccess module
+  - Remove support for 3.10
+- Added .tif to the default download extensions, alongside .tiff
 ### Fixed
 - Raise a clear error when --start-date is later than --end-date instead of an opaque HTTP 400 from CMR [145](https://github.com/podaac/data-subscriber/issues/145)
+- CMR granule search now retries with backoff on HTTP 429 (rate limited), not only HTTP 500
+- **PODAAC-6303 (issues/167)**
+  - Fixed issue where -gr and -sd/-ed (temporal) cannot be used together as a query
+- **PODAAC-6305 (issues/160)**
+  - Fixed issue when -gr and cycle are used together, and when sometimes the granule name is a subset of what's found in CMR (`SWOT_GPR_2PfP474_001_20230328_220206_20230328_225311` in `SWOT_GPR_2PfP474_002_20230328_225311_20230328_234417_swot`)
+- Raise a clear error when the .harmony statefile is malformed or missing fields, instead of a JSONDecodeError or KeyError
+### Removed
+- Removed python 3.7 from supported builds
 
 ## [1.15.2]
 ### Fixed

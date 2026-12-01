@@ -9,12 +9,12 @@ from os.path import isdir, basename, join, splitext, isfile
 from typing import Dict
 from urllib import request
 from urllib.error import HTTPError
-from urllib.request import urlretrieve
 import subprocess
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 import hashlib
 import time
+import earthaccess
 from requests.auth import HTTPBasicAuth
 import harmony
 import concurrent.futures
@@ -27,154 +27,17 @@ import tenacity
 from datetime import datetime
 
 __version__ = "1.15.2"
-extensions = ["\\.nc", "\\.h5", "\\.zip", "\\.tar.gz", "\\.tiff"]
+extensions = ["\\.nc", "\\.h5", "\\.zip", "\\.tar.gz", "\\.tiff", "\\.tif"]
 edl = "urs.earthdata.nasa.gov"
 cmr = "cmr.earthdata.nasa.gov"
+cmr_uat = "cmr.uat.earthdata.nasa.gov"
 graph = "graphql.earthdata.nasa.gov"
 graph_url = "https://"+graph+"/api"
 token_url = "https://" + edl + "/api/users"
+HARMONY_RUN_FIELDS = ('collection_id', 'starttime', 'endtime', 'bbox', 'jobid', 'granules')
 
 
 IPAddr = "127.0.0.1"  # socket.gethostbyname(hostname)
-
-
-# ## Authentication setup
-#
-# The function below will allow Python scripts to log into any Earthdata Login
-#  application programmatically.  To avoid being prompted for
-# credentials every time you run and also allow clients such as curl to log in,
-#  you can add the following to a `.netrc` (`_netrc` on Windows) file in
-#  your home directory:
-#
-# ```
-# machine urs.earthdata.nasa.gov
-#     login <your username>
-#     password <your password>
-# ```
-#
-# Make sure that this file is only readable by the current user
-# or you will receive an error stating
-# "netrc access too permissive."
-#
-# `$ chmod 0600 ~/.netrc`
-#
-# You'll need to authenticate using the netrc method when running from
-# command line with [`papermill`](https://papermill.readthedocs.io/en/latest/).
-# You can log in manually by executing the cell below when running in the
-# notebook client in your browser.*
-
-
-def setup_earthdata_login_auth(endpoint):
-    """
-    Set up the request library so that it authenticates against the given
-    Earthdata Login endpoint and is able to track cookies between requests.
-    This looks in the .netrc file first and if no credentials are found,
-    it prompts for them.
-
-    Valid endpoints include:
-        urs.earthdata.nasa.gov - Earthdata Login production
-    """
-    try:
-        username, _, password = netrc.netrc().authenticators(endpoint)
-    except (FileNotFoundError, TypeError):
-        # FileNotFound = There's no .netrc file
-        # TypeError = The endpoint isn't in the netrc file,
-        #  causing the above to try unpacking None
-        logging.warning("There's no .netrc file or the The endpoint isn't in the netrc file")
-
-    manager = request.HTTPPasswordMgrWithDefaultRealm()
-    manager.add_password(None, endpoint, username, password)
-    auth = request.HTTPBasicAuthHandler(manager)
-
-    jar = CookieJar()
-    processor = request.HTTPCookieProcessor(jar)
-    opener = request.build_opener(auth, processor)
-    opener.addheaders = [('User-agent', 'podaac-subscriber-' + __version__)]
-    request.install_opener(opener)
-
-
-
-def get_token(url: str) -> str:
-    tokens = list_tokens(url)
-    if len(tokens) == 0 :
-        return create_token(url)
-    else:
-        return tokens[0]
-
-###############################################################################
-# GET TOKEN FROM CMR
-###############################################################################
-@tenacity.retry(wait=tenacity.wait_random_exponential(multiplier=1, max=60),
-                stop=tenacity.stop_after_attempt(3),
-                reraise=True,
-                retry=(tenacity.retry_if_result(lambda x: x == ''))
-                )
-def create_token(url: str) -> str:
-    try:
-        token: str = ''
-        username, _, password = netrc.netrc().authenticators(edl)
-        headers: Dict = {'Accept': 'application/json'}  # noqa E501
-
-
-        resp = requests.post(url+"/token", headers=headers, auth=HTTPBasicAuth(username, password))
-        response_content: Dict = json.loads(resp.content)
-        if "error" in response_content:
-            if response_content["error"] == "max_token_limit":
-                logging.error("Max tokens acquired from URS. Using existing token")
-                tokens=list_tokens(url)
-                return tokens[0]
-        token = response_content['access_token']
-
-    # Add better error handling there
-    # Max tokens
-    # Wrong Username/Passsword
-    # Other
-    except:  # noqa E722
-        logging.warning("Error getting the token - check user name and password", exc_info=True)
-    return token
-
-
-###############################################################################
-# DELETE TOKEN FROM CMR
-###############################################################################
-def delete_token(url: str, token: str) -> bool:
-    try:
-        username, _, password = netrc.netrc().authenticators(edl)
-        headers: Dict = {'Accept': 'application/json'}
-        resp = requests.post(url+"/revoke_token",params={"token":token}, headers=headers, auth=HTTPBasicAuth(username, password))
-
-        if resp.status_code == 200:
-            logging.info("EDL token successfully deleted")
-            return True
-        else:
-            logging.info("EDL token deleting failed.")
-
-    except:  # noqa E722
-        logging.warning("Error deleting the token", exc_info=True)
-
-    return False
-
-def list_tokens(url: str):
-    try:
-        tokens = []
-        username, _, password = netrc.netrc().authenticators(edl)
-        headers: Dict = {'Accept': 'application/json'}  # noqa E501
-        resp = requests.get(url+"/tokens", headers=headers, auth=HTTPBasicAuth(username, password))
-        response_content = json.loads(resp.content)
-
-        for x in response_content:
-            tokens.append(x['access_token'])
-
-    except:  # noqa E722
-        logging.warning("Error getting the token - check user name and password", exc_info=True)
-    return tokens
-
-
-def refresh_token(old_token: str):
-    setup_earthdata_login_auth(edl)
-    delete_token(token_url,old_token)
-    return get_token(token_url)
-
 
 def validate(args):
     if args.bbox is not None:
@@ -235,6 +98,14 @@ def validate(args):
                 'Subsetting over the international dateline is not currently supported. '
                 'Please provide a valid bbox and try again.'
             )
+
+
+def refresh_token(params: list=None ) -> tuple[str, list] | str:
+    earthaccess.login(strategy="netrc")
+    token = earthaccess.get_edl_token()["access_token"]
+    if params:
+        return token, [('token', token) if param[0] == 'token' else param for param in params]
+    return token
 
 
 def check_dir(path):
@@ -300,7 +171,7 @@ def prepare_time_output(times, prefix, file, args, ts_shift):
 
 
 def prepare_cycles_output(data_cycles, prefix, file):
-    """"
+    """
     Create output directory using OUTPUT_DIR/CYCLE_NUMBER
     .update stored in OUTPUT_DIR/
 
@@ -308,7 +179,7 @@ def prepare_cycles_output(data_cycles, prefix, file):
     ----------
     data_cycles : list
         list of tuples consisting of granule names and cycle numbers
-        prefix : string
+    prefix : string
         prefix for output path, either custom output -d or short name
     file : string
         granule file name
@@ -318,8 +189,12 @@ def prepare_cycles_output(data_cycles, prefix, file):
     write_path : string
         string path to where granules will be written
     """
+    '''
+    for each 'data_cycles', build a list that contains the substring 'file' in the granule column, 
+    and get the first tuple
+    '''
     cycle_match = [
-        cycle for cycle in data_cycles if cycle[0] == splitext(basename(file))[0]
+        cycle for cycle in data_cycles if splitext(basename(file))[0] in cycle[0]
     ][0]
     cycle_dir = "c" + cycle_match[1].zfill(4)
     check_dir(join(prefix, cycle_dir))
@@ -356,9 +231,14 @@ def download_file(remote_file, output_path, retries=3):
     failed = False
     for r in range(retries):
         try:
-            urlretrieve(remote_file, output_path)
-        except HTTPError as e:
-            if e.code == 503:
+            session = earthaccess.get_requests_https_session()
+            with session.get(remote_file, stream=True) as response:
+                response.raise_for_status()
+                with open(output_path, 'wb') as f:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        f.write(chunk)
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 503:
                 logging.warning(f'Error downloading {remote_file}. Retrying download.')
                 # back off on sleep time each error...
                 time.sleep(r)
@@ -366,6 +246,8 @@ def download_file(remote_file, output_path, retries=3):
                 # never be >= 3; need to subtract 1 (doh)
                 if r >= retries-1:
                     failed = True
+            else:
+                raise
         else:
             #downlaoded fie without 503
             break
@@ -374,17 +256,17 @@ def download_file(remote_file, output_path, retries=3):
             raise Exception("Could not download file.")
 
 
-# Retry using random exponential backoff if a 500 error is raised. Maximum 10 attempts.
+# Retry using random exponential backoff if a 429 (rate limited) or 500 error is raised. Maximum 10 attempts.
 @tenacity.retry(wait=tenacity.wait_random_exponential(multiplier=1, max=60),
                 stop=tenacity.stop_after_attempt(10),
                 reraise=True,
                 retry=(tenacity.retry_if_exception_type(HTTPError) & tenacity.retry_if_exception(
-                    lambda exc: exc.code == 500))
+                    lambda exc: exc.code in (429, 500)))
                 )
-def get_search_results(params, verbose=False):
+def get_search_results(params, verbose=False, uat=False):
+    host = cmr_uat if uat else cmr
     # Get the query parameters as a string and then the complete search url:
-    query = urlencode(params)
-    url = "https://" + cmr + "/search/granules.umm_json?" + query
+    url = f"https://{host}/search/granules.umm_json?{urlencode(params)}"
     if verbose:
         logging.info(url)
 
@@ -398,7 +280,17 @@ def get_search_results(params, verbose=False):
         req = Request(url)
         if search_after_header is not None:
             req.add_header('CMR-Search-After', search_after_header)
-        response = urlopen(req)
+        try:
+            response = urlopen(req)
+        except HTTPError as e:
+            if e.code == 401:
+                _, params = refresh_token(params)
+                req = Request(f"https://{host}/search/granules.umm_json?{urlencode(params)}")
+                if search_after_header:
+                    req.add_header('CMR-Search-After', search_after_header)
+                response = urlopen(req)
+            else:
+                raise e
 
         # Build the results object, load entire result if it's the first time.
         if results is None:
@@ -409,7 +301,7 @@ def get_search_results(params, verbose=False):
 
         # get the new Search After header, if it's not set, we have all the results and we're done.
         search_after_header = None
-        search_after_header = response.info()['CMR-Search-After']
+        search_after_header = response.info().get('CMR-Search-After')
         if search_after_header is not None:
             logging.debug("Search After response header defined, paging CMR for more data.")
         else:
@@ -525,20 +417,29 @@ def make_checksum(file_path, algorithm):
             hash_alg.update(chunk)
     return hash_alg.hexdigest()
 
-def get_cmr_collections(params, verbose=False):
-    query = urlencode(params)
-    url = "https://" + cmr + "/search/collections.umm_json?" + query
+def get_cmr_collections(params, verbose=False, uat=False):
+    host = cmr_uat if uat else cmr
+    url = f"https://{host}/search/collections.umm_json?{urlencode(params)}"
     if verbose:
         logging.info(url)
 
     # Build the request, add the search after header to it if it's not None (e.g. after the first iteration)
-    req = Request(url)
-    response = urlopen(req)
+    try:
+        response = urlopen(Request(url))
+    except HTTPError as e:
+        if e.code == 401:
+            # try to refresh the token in params
+            if isinstance(params, dict):
+                params = list(params.items())
+            _, params = refresh_token(params)
+            response = urlopen(Request(f"https://{host}/search/collections.umm_json?{urlencode(params)}"))
+        else:
+            raise e
     result = json.loads(response.read().decode())
     return result
 
 
-def get_cmr_collection_id(collection_short_name, provider, token, verbose):
+def get_cmr_collection_id(collection_short_name, provider, token, verbose, uat=False):
     """
     Retrieve collection ID from CMR given the collection short name and provider
 
@@ -568,7 +469,7 @@ def get_cmr_collection_id(collection_short_name, provider, token, verbose):
         'ShortName': collection_short_name,
         'token': token
     }
-    collections = get_cmr_collections(params, verbose)['items']
+    collections = get_cmr_collections(params, verbose, uat=uat)['items']
 
     if not collections:
         raise ValueError(f'No collections found in CMR for {collection_short_name}/{provider}')
@@ -580,7 +481,7 @@ def create_citation(collection_json, access_date):
 
     # Better error handling here may be needed...
     doi = collection_json['DOI']["DOI"]
-    doi_authority = collection_json['DOI']["Authority"]
+    doi_authority = collection_json['DOI']["Authority"].rstrip('/')
     citation = collection_json["CollectionCitations"][0]
     creator = citation["Creator"]
     release_date = citation["ReleaseDate"]
@@ -714,6 +615,47 @@ def get_harmony_file(data_dir):
     return None
 
 
+def load_harmony_file(harmony_file):
+    """
+    Read and check the Harmony statefile
+
+    Parameters
+    ----------
+    harmony_file: str
+        Path to the Harmony statefile
+
+    Returns
+    -------
+    list
+        The Harmony runs saved in the statefile
+
+    Raises
+    ------
+    ValueError
+        If the statefile is not a JSON list of complete Harmony runs
+    """
+    fix = 'Fix or delete the file, then run again. If you delete it, ' \
+          'any unfinished Harmony job will be submitted again.'
+    try:
+        with open(harmony_file, 'r') as f:
+            harmony_json = json.load(f)
+    except ValueError as e:
+        raise ValueError(f'The Harmony statefile {harmony_file} is malformed: '
+                         f'it is not valid JSON ({e}). {fix}') from e
+    if not isinstance(harmony_json, list):
+        raise ValueError(f'The Harmony statefile {harmony_file} is malformed: '
+                         f'expected a list of runs. {fix}')
+    for index, run in enumerate(harmony_json):
+        if not isinstance(run, dict):
+            raise ValueError(f'The Harmony statefile {harmony_file} is malformed: '
+                             f'entry {index} is not a run. {fix}')
+        missing = [field for field in HARMONY_RUN_FIELDS if field not in run]
+        if missing:
+            raise ValueError(f'The Harmony statefile {harmony_file} is malformed: '
+                             f'entry {index} is missing {", ".join(missing)}. {fix}')
+    return harmony_json
+
+
 def find_harmony_runs(collection, bbox, starttime, endtime, output_dir, granules=None):
     """
     Look for run in Harmony statefile
@@ -743,12 +685,10 @@ def find_harmony_runs(collection, bbox, starttime, endtime, output_dir, granules
     if harmony_file is None:
         return None
     try:
-        with open(harmony_file, 'r') as f:
-            harmony_json = json.load(f)
-            for x in harmony_json:
-                if x['collection_id'] == collection and x['starttime'] == starttime and x[
-                     'endtime'] == endtime and x['bbox'] == bbox and x['granules'] == granules:
-                    return x['jobid']
+        for x in load_harmony_file(harmony_file):
+            if x['collection_id'] == collection and x['starttime'] == starttime and x[
+                 'endtime'] == endtime and x['bbox'] == bbox and x['granules'] == granules:
+                return x['jobid']
     except FileNotFoundError:
         logging.warning('No .harmony file in the data directory. (Is this the first run?)')
     return None
@@ -770,8 +710,7 @@ def remove_harmony_run(job_id, output_dir):
     harmony_file = get_harmony_file(output_dir)
     harmony_json = []
     if harmony_file:
-        with open(harmony_file, 'r') as f:
-            harmony_json = json.load(f)
+        harmony_json = load_harmony_file(harmony_file)
     harmony_json = [x for x in harmony_json if x['jobid'] != job_id]
 
     with open(output_dir + '/.harmony', 'w') as outfile:
@@ -802,9 +741,7 @@ def save_harmony_run(collection, bbox, starttime, endtime, job_id, output_dir, g
     harmony_file = get_harmony_file(output_dir)
     harmony_json = []
     if harmony_file:
-        f = open(harmony_file, 'r')
-        harmony_json = json.load(f)
-        f.close()
+        harmony_json = load_harmony_file(harmony_file)
     harmony_run = {
         'collection_id': collection,
         'starttime': starttime,

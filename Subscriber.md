@@ -27,7 +27,7 @@ $> podaac-data-subscriber -h
 -m MINUTES, --minutes MINUTES
                       How far back in time, in minutes, should the script look for data. If running this script as a cron, this value should be equal to or greater than how often your cron runs.
 -e EXTENSIONS, --extensions EXTENSIONS
-                      Regexps of extensions of products to download. Default is [.nc, .h5, .zip, .tar.gz, .tiff]
+                      Regexps of extensions of products to download. Default is [.nc, .h5, .zip, .tar.gz, .tiff, .tif]
 --process PROCESS_CMD
                       Processing command to run on each downloaded file (e.g., compression). Can be specified multiple times.
 --version             Display script version information and exit.
@@ -36,6 +36,7 @@ $> podaac-data-subscriber -h
                       Specify a provider for collection search. Default is POCLOUD.
 --dry-run             Search and identify files to download, but do not actually download them
 --subset              Flag to enable subsetting on the specified collection
+--collection-version  Restrict download to files within a specific collection version
 ```
 
 ## Run the Script
@@ -193,7 +194,7 @@ Some collections have many files. To download a specific set of files, you can s
 
 ```
 -e EXTENSIONS, --extensions EXTENSIONS
-                      Regexps of extensions of products to download. Default is [.nc, .h5, .zip, .tar.gz, .tiff]
+                      Regexps of extensions of products to download. Default is [.nc, .h5, .zip, .tar.gz, .tiff, .tif]
 ```
 
 An example of the -e usage- note the -e option is additive:

@@ -29,9 +29,9 @@ __version__ = pa.__version__
 
 page_size = 2000
 
-edl = pa.edl
+# edl = pa.edl
 cmr = pa.cmr
-token_url = pa.token_url
+# token_url = pa.token_url
 
 
 def get_update_file(data_dir, collection_name):
@@ -50,7 +50,8 @@ def validate(args):
     if args.minutes is None and args.startDate is False and args.endDate is False:
         raise ValueError(
             "Error parsing command line arguments: one of --start-date, --end-date or --minutes are required")
-
+    if getattr(args, 'uat', False) and args.subset:
+        raise ValueError("Error parsing command line arguments: --uat cannot be used with --subset")
 
 def create_parser():
     # Initialize parser
@@ -93,7 +94,7 @@ def create_parser():
                         help="How far back in time, in minutes, should the script look for data. If running this script as a cron, this value should be equal to or greater than how often your cron runs.",
                         type=int, default=None)  # noqa E501
     parser.add_argument("-e", "--extensions", dest="extensions",
-                        help="Regexps of extensions of products to download. Default is [.nc, .h5, .zip, .tar.gz, .tiff]", default=None,
+                        help="Regexps of extensions of products to download. Default is [.nc, .h5, .zip, .tar.gz, .tiff, .tif]", default=None,
                         action='append')  # noqa E501
     parser.add_argument("--process", dest="process_cmd",
                         help="Processing command to run on each downloaded file (e.g., compression). Can be specified multiple times.",
@@ -107,6 +108,8 @@ def create_parser():
                         help="Specify a provider for collection search. Default is POCLOUD.")  # noqa E501
     parser.add_argument("--dry-run", dest="dry_run", action="store_true", help="Search and identify files to download, but do not actually download them")  # noqa E501
     parser.add_argument("--subset", dest="subset", action="store_true", help="Subset the data via Harmony calls.")  # noqa E501
+    parser.add_argument("--uat", dest="uat", action="store_true", help="Query the UAT CMR environment instead of production.")  # noqa E501
+    parser.add_argument("--collection-version",dest="collection_version", help="Restrict download to files within a specific collection version")
 
     return parser
 
@@ -125,8 +128,7 @@ def run(args=None):
         logging.error(str(v))
         exit(1)
 
-    pa.setup_earthdata_login_auth(edl)
-    token = pa.get_token(token_url)
+    token = pa.refresh_token()
 
     mins = args.minutes  # In this case download files ingested in the last 60 minutes -- change this to whatever setting is needed
     provider = args.provider
@@ -136,6 +138,7 @@ def run(args=None):
     extensions = args.extensions
     process_cmd = args.process_cmd
     data_path = args.outputDirectory
+    collection_version = args.collection_version
 
     defined_time_range = False
     if start_date_time or end_date_time:
@@ -216,21 +219,7 @@ def run(args=None):
         logging.info("Provider: " + provider)
         logging.info("Updated Since: " + data_within_last_timestamp)
 
-    # If 401 is raised, refresh token and try one more time
-    try:
-        results = pa.get_search_results(params, args.verbose)
-    except HTTPError as e:
-        if e.code == 401:
-            token = pa.refresh_token(token)
-            # Updated: This is not always a dictionary...
-            # in fact, here it's always a list of tuples
-            for  i, p in enumerate(params) :
-                if p[1] == "token":
-                    params[i] = ("token", token)
-            #params['token'] = token
-            results = pa.get_search_results(params, args.verbose)
-        else:
-            raise e
+    results = pa.get_search_results(params, args.verbose, uat=args.uat)
 
     if args.verbose:
         logging.info(str(results[
@@ -250,7 +239,8 @@ def run(args=None):
         collection_short_name=args.collection,
         provider=args.provider,
         token=token,
-        verbose=args.verbose
+        verbose=args.verbose,
+        uat=args.uat
     )
 
     subsettable = False
@@ -281,7 +271,8 @@ def run(args=None):
             file_start_times=file_start_times,
             ts_shift=ts_shift,
             cycles=cycles,
-            process_cmd=process_cmd
+            process_cmd=process_cmd,
+            collection_version=collection_version
         )
 
     if len(granules) > 0 and not args.dry_run:
@@ -298,8 +289,17 @@ def run(args=None):
     logging.info('END\n\n')
 
 
-def cmr_downloader(granules, extensions, args, data_path, file_start_times, ts_shift, cycles, process_cmd):
+def cmr_downloader(granules, extensions, args, data_path, file_start_times, ts_shift, cycles, process_cmd, collection_version):
     downloads_all = []
+
+    if collection_version:
+        granules = list(
+            filter(
+                lambda g: "Version" in g["umm"]["CollectionReference"]
+                and g["umm"]["CollectionReference"]["Version"] == collection_version,
+                granules,
+            )
+        )
 
     downloads_data = [
         [
@@ -316,10 +316,8 @@ def cmr_downloader(granules, extensions, args, data_path, file_start_times, ts_s
     ]
     checksums = pa.extract_checksums(granules)
 
-    for f in downloads_data:
-        downloads_all.append(f)
-    for f in downloads_metadata:
-        downloads_all.append(f)
+    downloads_all.extend(downloads_data)
+    downloads_all.extend(downloads_metadata)
 
     downloads = [item for sublist in downloads_all for item in sublist]
 

@@ -93,7 +93,7 @@ def test_downloader_GRACE_with_SHA_512(tmpdir):
     assert len( os.listdir(directory_str) ) == 0
 
     # run the command once -> should download the file. Note the modified time for the file
-    args = create_downloader_args(f"-c GRACEFO_L2_CSR_MONTHLY_0060 -sd 2020-01-01T00:00:00Z -ed 2020-01-02T00:00:01Z -d {str(tmpdir)} --limit 1 --verbose -e 00".split())
+    args = create_downloader_args(f"-c TELLUS_GRAC-GRFO_MASCON_CRI_GRID_RL06.3_V4 -sd 2020-01-01T00:00:00Z -ed 2020-01-02T00:00:01Z -d {str(tmpdir)} --limit 1 --verbose".split())
     pdd.run(args)
     assert len( os.listdir(directory_str) ) > 0
     filename = directory_str + "/" + os.listdir(directory_str)[0]
@@ -109,3 +109,61 @@ def test_downloader_GRACE_with_SHA_512(tmpdir):
     modified_time_2 = os.path.getmtime(filename)
     print( modified_time_2 )
     assert modified_time_1 == modified_time_2
+
+@pytest.mark.regression
+def test_downloader_temporal_and_granule_together():
+    # Command: podaac-data-downloader -c TRPSDL2ALLCRSMGLOS -d data -p GES_DISC -sd 2020-01-01T00:00:00Z -ed 2020-01-02T23:59:59Z -gr *NH3*
+    shutil.rmtree('./TMP', ignore_errors=True)
+    args2 = create_downloader_args(
+        '-c TRPSDL2ALLCRSMGLOS -d ./TMP -p GES_DISC -sd 2020-01-01T00:00:00Z -ed 2020-01-02T23:59:59Z -gr *NH3*'
+        .split())
+    pdd.run(args2)
+    # So running the test in parallel, sometimes we get a 401 on the token...
+    # Let's ensure we're only looking for data files here
+    assert len([name for name in os.listdir('./TMP') if
+                os.path.isfile('./TMP/' + name) and "citation.txt" not in name]) == 2
+    shutil.rmtree('./TMP')
+
+
+# ---------------------------------------------------------------------------
+# Dry-run + subset output (mocked, no network required)
+# ---------------------------------------------------------------------------
+import logging
+
+
+def _run_dry_run_subset(monkeypatch, tmp_path, caplog):
+    from subscriber import subsetting as sub
+
+    monkeypatch.setattr(pdd.pa, 'validate', lambda args: None)
+    monkeypatch.setattr(pdd.pa, 'refresh_token', lambda: 'token')
+    monkeypatch.setattr(pdd.pa, 'get_cmr_collection_id', lambda **kw: 'C1234-PROV')
+    monkeypatch.setattr(sub, 'is_subsettable', lambda **kw: True)
+    monkeypatch.setattr(pdd.pa, 'create_citation_file', lambda *a, **k: None)
+
+    args = create_downloader_args(
+        f'-c SOME_COLL -d {tmp_path} --dry-run --subset '
+        '-sd 2020-01-01T00:00:00Z -ed 2020-01-02T00:00:00Z -b=-180,-90,180,90'.split())
+    caplog.set_level(logging.INFO)
+    pdd.run(args)
+    return [r.getMessage() for r in caplog.records]
+
+
+def test_dry_run_subset_success_count_not_bare_zero(monkeypatch, tmp_path, caplog):
+    # Criterion 2: Success Count line states count not applicable in dry-run.
+    messages = _run_dry_run_subset(monkeypatch, tmp_path, caplog)
+    success_lines = [m for m in messages if "Success Count" in m]
+    assert success_lines, "expected a Success Count line"
+    line = success_lines[0]
+    assert line.strip() != "Success Count: 0"
+    assert not line.rstrip().endswith(": 0")
+    lowered = line.lower()
+    assert "not applicable" in lowered or "dry-run" in lowered or "dry run" in lowered
+
+
+def test_dry_run_subset_no_zero_granules_or_failure_wording(monkeypatch, tmp_path, caplog):
+    # Criterion 3: no message implies zero granules found or subset failure.
+    messages = _run_dry_run_subset(monkeypatch, tmp_path, caplog)
+    joined = "\n".join(messages).lower()
+    assert "found 0" not in joined
+    assert "no granules" not in joined
+    assert "fail" not in joined

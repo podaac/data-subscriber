@@ -1,5 +1,13 @@
-# This workflow will install Python dependencies, run tests and lint with a single version of Python
-# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
+# CI for data-subscriber.
+#
+# unit              Lint + hermetic tests (no network, no secrets). Full OS x Python matrix.
+#                   Runs for everyone, including fork PRs.
+# regression        Live CMR/GitHub tests (marker: regression). Needs repository secrets, so it does
+#                   NOT run on fork PRs. One cell on PRs, full matrix on push to main/develop.
+# auth_regression   Live EDL token tests (marker: token). Serial, same gating as regression.
+# regression-gate   REQUIRED check. Fails (rather than skipping) when regression did not actually
+#                   pass, so a fork PR can't be merged on green unit tests alone. Maintainers
+#                   push an int/ branch and open a PR from it to get the full run.
 
 name: Python Build
 
@@ -8,85 +16,197 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main, develop ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  POETRY_VERSION: "1.8.4"
 
 jobs:
-  build:
+  # Picks the matrix for the live-service jobs: one cell on PRs, everything otherwise.
+  # (The workflow-level `env` context isn't available in strategy.matrix, hence a job.)
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      live-matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+    - id: pick
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        if [ "$EVENT" = "pull_request" ]; then
+          echo 'matrix=[{"os":"ubuntu-22.04","python-version":"3.12"}]' >> "$GITHUB_OUTPUT"
+        else
+          echo 'matrix=[{"os":"ubuntu-22.04","python-version":"3.11"},{"os":"ubuntu-22.04","python-version":"3.12"},{"os":"ubuntu-22.04","python-version":"3.13"},{"os":"macos-latest","python-version":"3.11"},{"os":"macos-latest","python-version":"3.12"},{"os":"macos-latest","python-version":"3.13"},{"os":"windows-latest","python-version":"3.11"},{"os":"windows-latest","python-version":"3.12"},{"os":"windows-latest","python-version":"3.13"}]' >> "$GITHUB_OUTPUT"
+        fi
+
+  unit:
+    name: unit (${{ matrix.python-version }}, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: [ "3.11", "3.12", "3.13" ]
+        os: [ ubuntu-22.04, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Install Poetry
+      uses: abatilo/actions-poetry@v3
+      with:
+        poetry-version: ${{ env.POETRY_VERSION }}
+    - name: Use an in-project virtualenv (cacheable) pinned to the matrix Python
+      shell: bash
+      run: |
+        poetry config virtualenvs.in-project true
+        poetry env use python
+        poetry run python --version
+    - name: Cache virtualenv
+      uses: actions/cache@v4
+      with:
+        path: .venv
+        key: venv-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('poetry.lock') }}
+    - name: Install dependencies
+      run: poetry install
+    - name: Lint with flake8
+      run: |
+        # stop the build if there are Python syntax errors or undefined names
+        poetry run flake8 . --extend-exclude=.venv --count --select=E9,F63,F7,F82 --show-source --statistics
+        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
+        poetry run flake8 . --extend-exclude=.venv --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+    # tests/conftest.py blocks network access for unmarked tests, so this step is hermetic.
+    - name: Unit tests
+      run: poetry run pytest -m "not regression and not token"
+
+  regression:
+    name: regression (${{ matrix.python-version }}, ${{ matrix.os }})
+    needs: [ plan, unit ]
+    # Fork PRs don't receive repository secrets; skip (the gate job below makes that visible).
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        python-version: [ "3.7", "3.8", "3.9", "3.10" ]
-        poetry-version: [ "1.5.1" ]
-        os: [ ubuntu-22.04, macos-latest, windows-latest ]
+        include: ${{ fromJSON(needs.plan.outputs.live-matrix) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
     - name: Set up Python
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install Poetry
-      uses: abatilo/actions-poetry@v2.0.0
+      uses: abatilo/actions-poetry@v3
       with:
-        poetry-version: ${{ matrix.poetry-version }}
+        poetry-version: ${{ env.POETRY_VERSION }}
+    - name: Use an in-project virtualenv (cacheable) pinned to the matrix Python
+      shell: bash
+      run: |
+        poetry config virtualenvs.in-project true
+        poetry env use python
+        poetry run python --version
+    - name: Cache virtualenv
+      uses: actions/cache@v4
+      with:
+        path: .venv
+        key: venv-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('poetry.lock') }}
     - name: Install dependencies
-      run: |
-        poetry install
-    - name: Lint with flake8
-      run: |
-        # stop the build if there are Python syntax errors or undefined names
-        poetry run flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-        poetry run flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
-    - name: Test with pytest
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        poetry run pytest -m "not regression and not token"
+      run: poetry install
     - name: netrc-gen
       uses: extractions/netrc@v1
       with:
-       machine: urs.earthdata.nasa.gov
-       username: ${{ secrets.EDL_OPS_USERNAME }}
-       password: ${{ secrets.EDL_OPS_PASSWORD }}
-    - name: Regression Test with pytest
+        machine: urs.earthdata.nasa.gov
+        username: ${{ secrets.EDL_OPS_USERNAME }}
+        password: ${{ secrets.EDL_OPS_PASSWORD }}
+    - name: netrc-gen (windows copy)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: cp "$HOME/.netrc" "$HOME/_netrc"
+    - name: Regression tests
       env:
         PODAAC_LOGLEVEL: "DEBUG"
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        poetry run pytest -o log_cli=true --log-cli-level=DEBUG -m "regression"
+      run: poetry run pytest -o log_cli=true --log-cli-level=DEBUG -m "regression"
 
   auth_regression:
-    needs: build
+    name: auth_regression (${{ matrix.python-version }}, ${{ matrix.os }})
+    needs: [ plan, regression ]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 1   # token tests mint/refresh EDL tokens; keep them serial
       matrix:
-        python-version: [ "3.7", "3.8", "3.9", "3.10" ]
-        poetry-version: [ "1.5.1" ]
-        os: [ ubuntu-22.04, macos-latest, windows-latest ]
+        include: ${{ fromJSON(needs.plan.outputs.live-matrix) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
     - name: Set up Python
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install Poetry
-      uses: abatilo/actions-poetry@v2.0.0
+      uses: abatilo/actions-poetry@v3
       with:
-        poetry-version: ${{ matrix.poetry-version }}
-    - name: Install dependencies
+        poetry-version: ${{ env.POETRY_VERSION }}
+    - name: Use an in-project virtualenv (cacheable) pinned to the matrix Python
+      shell: bash
       run: |
-        poetry install
+        poetry config virtualenvs.in-project true
+        poetry env use python
+        poetry run python --version
+    - name: Cache virtualenv
+      uses: actions/cache@v4
+      with:
+        path: .venv
+        key: venv-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('poetry.lock') }}
+    - name: Install dependencies
+      run: poetry install
     - name: netrc-gen
       uses: extractions/netrc@v1
       with:
-       machine: urs.earthdata.nasa.gov
-       username: ${{ secrets.EDL_OPS_USERNAME }}
-       password: ${{ secrets.EDL_OPS_PASSWORD }}
-    - name: Regression Test with pytest
+        machine: urs.earthdata.nasa.gov
+        username: ${{ secrets.EDL_OPS_USERNAME }}
+        password: ${{ secrets.EDL_OPS_PASSWORD }}
+    - name: netrc-gen (windows copy)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: cp "$HOME/.netrc" "$HOME/_netrc"
+    - name: Token regression tests
       env:
         PODAAC_LOGLEVEL: "DEBUG"
+      run: poetry run pytest -o log_cli=true --log-cli-level=DEBUG -m "token"
+
+  # Make this the required status check in branch protection / rulesets (with the unit checks).
+  # A skipped job satisfies a required check, so we fail explicitly instead of relying on skips.
+  regression-gate:
+    name: regression-gate
+    needs: [ unit, regression, auth_regression ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: Require full regression results
+      env:
+        UNIT: ${{ needs.unit.result }}
+        REGRESSION: ${{ needs.regression.result }}
+        AUTH: ${{ needs.auth_regression.result }}
+        IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
       run: |
-        poetry run pytest -o log_cli=true --log-cli-level=DEBUG -m "token"
+        echo "unit=$UNIT regression=$REGRESSION auth_regression=$AUTH fork=$IS_FORK"
+        if [ "$IS_FORK" = "true" ]; then
+          echo "::error title=Fork PR - full regression suite did not run::Regression tests need repository secrets, which fork PRs don't get. Do NOT merge this PR directly. A maintainer must push an int/ branch containing these commits and open a PR from it into the base branch to run the full suite."
+          exit 1
+        fi
+        if [ "$UNIT" != "success" ] || [ "$REGRESSION" != "success" ] || [ "$AUTH" != "success" ]; then
+          echo "::error title=Required jobs did not all succeed::See the unit, regression and auth_regression jobs."
+          exit 1
+        fi
+        echo "All required jobs passed."
