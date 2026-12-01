@@ -4,6 +4,7 @@ from subscriber import podaac_access as pa
 from urllib.error import HTTPError
 import requests
 import pytest
+import tenacity
 import os
 from pathlib import Path
 import shutil
@@ -282,11 +283,17 @@ def test_extensions():
     assert pa.search_extension('\\.tiff', "myfile.tiff") == True
     assert pa.search_extension('\\.tiff', "myfile.tif") == False
     assert pa.search_extension('\\.tiff', "myfile.gtiff") == False
+    assert pa.search_extension('\\.tif', "myfile.tif") == True
+    assert pa.search_extension('\\.tif', "myfile.tiff") == False
     assert pa.search_extension('PTM_\\d+', "myfile.PTM_1") == True
     assert pa.search_extension('PTM_\\d+', "myfile.PTM_10") == True
     assert pa.search_extension('PTM_\\d+', "myfile.PTM_09") == True
     assert pa.search_extension('PTM_\\d+', "myfile.PTM_9") == True
 
+
+def test_default_extensions_include_tif():
+    assert any(pa.search_extension(ext, "myfile.tif") for ext in pa.extensions)
+    assert any(pa.search_extension(ext, "myfile.tiff") for ext in pa.extensions)
 
 def test_get_latest_release_from_json():
     f = open('tests/releases.json')
@@ -422,3 +429,59 @@ def test_uat_401_retry_targets_uat_host(monkeypatch):
     pa.get_cmr_collections(params, False, uat=True)
     assert len(captured) >= 2
     assert all(u.startswith(UAT_CMR_HOST) for u in captured)
+
+
+def _harmony_run(job_id='job-1'):
+    return {'collection_id': 'C1', 'starttime': 's', 'endtime': 'e', 'bbox': 'b',
+            'jobid': job_id, 'granules': None}
+
+
+def _harmony_calls(output_dir):
+    return [
+        lambda: pa.find_harmony_runs('C1', 'b', 's', 'e', output_dir),
+        lambda: pa.remove_harmony_run('job-1', output_dir),
+        lambda: pa.save_harmony_run('C1', 'b', 's', 'e', 'job-2', output_dir),
+    ]
+
+
+@pytest.mark.parametrize('content, reason', [
+    ('{not json', 'not valid JSON'),
+    ('', 'not valid JSON'),
+    ('{"jobid": "job-1"}', 'expected a list'),
+    ('["job-1"]', 'entry 0 is not a run'),
+    ('[{"jobid": "job-1"}]', 'entry 0 is missing collection_id'),
+])
+def test_malformed_harmony_file_gives_clear_error(tmp_path, content, reason):
+    statefile = tmp_path / '.harmony'
+    statefile.write_text(content)
+    for call in _harmony_calls(str(tmp_path)):
+        with pytest.raises(ValueError, match=reason) as error:
+            call()
+        assert str(tmp_path) + '/.harmony' in str(error.value)
+    assert statefile.read_text() == content
+
+
+def test_valid_harmony_file_still_works(tmp_path):
+    output_dir = str(tmp_path)
+    assert pa.find_harmony_runs('C1', 'b', 's', 'e', output_dir) is None
+    pa.save_harmony_run('C1', 'b', 's', 'e', 'job-1', output_dir)
+    assert json.loads((tmp_path / '.harmony').read_text()) == [_harmony_run()]
+    assert pa.find_harmony_runs('C1', 'b', 's', 'e', output_dir) == 'job-1'
+    pa.remove_harmony_run('job-1', output_dir)
+    assert pa.find_harmony_runs('C1', 'b', 's', 'e', output_dir) is None
+
+
+def test_get_search_results_retries_on_rate_limit(monkeypatch):
+    calls = []
+
+    def fake_urlopen(req, *args, **kwargs):
+        calls.append(req)
+        if len(calls) < 3:
+            raise HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+        return _FakeResponse()
+
+    monkeypatch.setattr(pa, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pa.get_search_results.retry, "wait", tenacity.wait_none())
+    results = pa.get_search_results([('provider', 'POCLOUD')], False)
+    assert len(calls) == 3
+    assert results["items"]
