@@ -249,12 +249,12 @@ def download_file(remote_file, output_path, retries=3):
             raise Exception("Could not download file.")
 
 
-# Retry using random exponential backoff if a 500 error is raised. Maximum 10 attempts.
+# Retry using random exponential backoff if a 429 (rate limited) or 500 error is raised. Maximum 10 attempts.
 @tenacity.retry(wait=tenacity.wait_random_exponential(multiplier=1, max=60),
                 stop=tenacity.stop_after_attempt(10),
                 reraise=True,
                 retry=(tenacity.retry_if_exception_type(HTTPError) & tenacity.retry_if_exception(
-                    lambda exc: exc.code == 500))
+                    lambda exc: exc.code in (429, 500)))
                 )
 def get_search_results(params, verbose=False, uat=False):
     host = cmr_uat if uat else cmr

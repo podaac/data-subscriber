@@ -4,6 +4,7 @@ from subscriber import podaac_access as pa
 from urllib.error import HTTPError
 import requests
 import pytest
+import tenacity
 import os
 from pathlib import Path
 import shutil
@@ -468,3 +469,19 @@ def test_valid_harmony_file_still_works(tmp_path):
     assert pa.find_harmony_runs('C1', 'b', 's', 'e', output_dir) == 'job-1'
     pa.remove_harmony_run('job-1', output_dir)
     assert pa.find_harmony_runs('C1', 'b', 's', 'e', output_dir) is None
+
+
+def test_get_search_results_retries_on_rate_limit(monkeypatch):
+    calls = []
+
+    def fake_urlopen(req, *args, **kwargs):
+        calls.append(req)
+        if len(calls) < 3:
+            raise HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+        return _FakeResponse()
+
+    monkeypatch.setattr(pa, "urlopen", fake_urlopen)
+    monkeypatch.setattr(pa.get_search_results.retry, "wait", tenacity.wait_none())
+    results = pa.get_search_results([('provider', 'POCLOUD')], False)
+    assert len(calls) == 3
+    assert results["items"]
