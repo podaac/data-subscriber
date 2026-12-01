@@ -62,8 +62,12 @@ jobs:
       uses: abatilo/actions-poetry@v3
       with:
         poetry-version: ${{ env.POETRY_VERSION }}
-    - name: Use an in-project virtualenv (cacheable)
-      run: poetry config virtualenvs.in-project true
+    - name: Use an in-project virtualenv (cacheable) pinned to the matrix Python
+      shell: bash
+      run: |
+        poetry config virtualenvs.in-project true
+        poetry env use "${{ matrix.python-version }}"
+        poetry run python --version
     - name: Cache virtualenv
       uses: actions/cache@v4
       with:
@@ -103,8 +107,12 @@ jobs:
       uses: abatilo/actions-poetry@v3
       with:
         poetry-version: ${{ env.POETRY_VERSION }}
-    - name: Use an in-project virtualenv (cacheable)
-      run: poetry config virtualenvs.in-project true
+    - name: Use an in-project virtualenv (cacheable) pinned to the matrix Python
+      shell: bash
+      run: |
+        poetry config virtualenvs.in-project true
+        poetry env use "${{ matrix.python-version }}"
+        poetry run python --version
     - name: Cache virtualenv
       uses: actions/cache@v4
       with:
@@ -149,8 +157,12 @@ jobs:
       uses: abatilo/actions-poetry@v3
       with:
         poetry-version: ${{ env.POETRY_VERSION }}
-    - name: Use an in-project virtualenv (cacheable)
-      run: poetry config virtualenvs.in-project true
+    - name: Use an in-project virtualenv (cacheable) pinned to the matrix Python
+      shell: bash
+      run: |
+        poetry config virtualenvs.in-project true
+        poetry env use "${{ matrix.python-version }}"
+        poetry run python --version
     - name: Cache virtualenv
       uses: actions/cache@v4
       with:
