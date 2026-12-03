@@ -107,6 +107,9 @@ def create_parser():
                         help="Processing command to run on each downloaded file (e.g., compression). Can be specified multiple times.",
                         action='append')
 
+    parser.add_argument("--preserve-timestamp", dest="preserve_timestamp", action="store_true",
+                        help="Set each downloaded file's modification time to the granule's CMR ProductionDateTime (UTC).")  # noqa E501
+
     parser.add_argument("--version", action="version", version='%(prog)s ' + __version__,
                         help="Display script version information and exit.")  # noqa E501
     parser.add_argument("--verbose", dest="verbose", action="store_true", help="Verbose mode.")  # noqa E501
@@ -320,6 +323,20 @@ def cmr_downloader(args, token, data_path):
     # Finish by downloading the files to the data directory in a loop.
     # Overwrite `.update` with a new timestamp on success.
     success_cnt = failure_cnt = skip_cnt = 0
+
+    preserve_timestamp = getattr(args, 'preserve_timestamp', False)
+    production_epochs = {}
+    if preserve_timestamp:
+        for item in results['items']:
+            umm = item.get('umm', {})
+            epoch = pa.parse_production_datetime_epoch(
+                (umm.get('DataGranule') or {}).get('ProductionDateTime'))
+            if epoch is None:
+                continue
+            for u in umm.get('RelatedUrls', []):
+                if u.get('URL'):
+                    production_epochs[basename(u['URL'])] = epoch
+
     for f in downloads:
         try:
             # -d flag, args.outputDirectory
@@ -341,6 +358,14 @@ def cmr_downloader(args, token, data_path):
 
             pa.download_file(f,output_path)
             #urlretrieve(f, output_path)
+
+            if preserve_timestamp:
+                epoch = production_epochs.get(basename(f))
+                if epoch is not None:
+                    try:
+                        os.utime(output_path, (epoch, epoch))
+                    except Exception:
+                        logging.warning("Could not preserve timestamp for " + output_path, exc_info=True)
 
             pa.process_file(process_cmd, output_path, args)
             logging.info(str(datetime.now()) + " SUCCESS: " + f)

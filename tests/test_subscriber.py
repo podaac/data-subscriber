@@ -326,6 +326,15 @@ def test_compare_release():
     assert not pa.release_is_current(tag,"1.10.5")
     assert not pa.release_is_current(tag,"0.9000.5")
 
+@pytest.mark.parametrize("value, expected", [
+    ("2024-01-02T03:04:05.000Z", 1704164645),
+    ("2024-01-02T03:04:05Z", 1704164645),
+    ("2024-01-02T03:04:05.123456Z", 1704164645),
+])
+def test_parse_production_datetime_to_utc_epoch(value, expected):
+    assert pa.parse_production_datetime_epoch(value) == expected
+
+
 def test_extensions():
     assert pa.search_extension('\\.tiff', "myfile.tiff") == True
     assert pa.search_extension('\\.tiff', "myfile.tif") == False
