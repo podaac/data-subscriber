@@ -16,7 +16,7 @@ import argparse
 import logging
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from os import makedirs
 from os.path import isdir, basename, join, isfile, exists
 from urllib.error import HTTPError
@@ -219,7 +219,13 @@ def run(args=None):
         logging.info("Provider: " + provider)
         logging.info("Updated Since: " + data_within_last_timestamp)
 
+    search_timestamp = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     results = pa.get_search_results(params, args.verbose, uat=args.uat)
+
+    if args.subset and not results['items']:
+        logging.info(str(results['hits']) + " new granules found for " + short_name + " since " + data_within_last_timestamp)
+        logging.info('END\n\n')
+        return
 
     if args.verbose:
         logging.info(str(results[
@@ -251,10 +257,21 @@ def run(args=None):
         )
 
     if subsettable:
+        subset_start = args.startDate
+        if not subset_start:
+            begins = []
+            for g in results['items']:
+                b = g['umm']['TemporalExtent']['RangeDateTime']['BeginningDateTime']
+                dt = datetime.fromisoformat(b.replace('Z', '+00:00'))
+                if dt.tzinfo is not None:
+                    dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+                begins.append(dt)
+            subset_start = min(begins).strftime("%Y-%m-%dT%H:%M:%SZ")
+        subset_end = args.endDate or search_timestamp
         success_cnt, failure_cnt = subsetting.subset(
             collection_id=collection_id,
-            start_date_time=args.startDate,
-            end_date_time=args.endDate,
+            start_date_time=subset_start,
+            end_date_time=subset_end,
             bbox=args.bbox,
             force=args.force,
             data_path=data_path,
