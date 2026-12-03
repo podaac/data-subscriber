@@ -37,6 +37,25 @@ token_url = "https://" + edl + "/api/users"
 HARMONY_RUN_FIELDS = ('collection_id', 'starttime', 'endtime', 'bbox', 'jobid', 'granules')
 
 
+def parse_production_datetime_epoch(value):
+    """Convert a CMR ProductionDateTime string to an integer UTC epoch.
+
+    Accepts values with or without fractional seconds and with a trailing Z.
+    Naive values are treated as UTC. Returns None if missing or unparseable.
+    """
+    if not value or not isinstance(value, str):
+        return None
+    import calendar
+    from datetime import timezone
+    try:
+        dt = isoparse(value.strip())
+    except (ValueError, OverflowError):
+        return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc)
+    return calendar.timegm(dt.timetuple())
+
+
 IPAddr = "127.0.0.1"  # socket.gethostbyname(hostname)
 
 def validate(args):
