@@ -110,6 +110,105 @@ def test_downloader_GRACE_with_SHA_512(tmpdir):
     print( modified_time_2 )
     assert modified_time_1 == modified_time_2
 
+import calendar
+from datetime import datetime as _dtm, timezone as _tz
+from subscriber import podaac_access as _pa_mod
+
+
+def _preserve_results(production_dt=None):
+    granule = {
+        "meta": {"concept-id": "G1", "native-id": "G1.nc"},
+        "umm": {
+            "TemporalExtent": {"RangeDateTime": {"BeginningDateTime": "2024-01-02T03:04:05.000Z"}},
+            "RelatedUrls": [{"Type": "GET DATA", "URL": "https://example.com/data/G1.nc"}],
+            "DataGranule": {"ArchiveAndDistributionInformation": []},
+        },
+    }
+    if production_dt is not None:
+        granule["umm"]["DataGranule"]["ProductionDateTime"] = production_dt
+    return {"hits": 1, "items": [granule]}
+
+
+def _mock_pipeline(monkeypatch, tmp_path, results, download_mtime=None):
+    """Mock everything except the local file-writing path.
+
+    download_mtime: if given, the mocked download writes the file and sets
+    its mtime to this value (only used by --preserve-timestamp tests).
+    """
+    monkeypatch.setattr(pdd.pa, "validate", lambda args: None)
+    monkeypatch.setattr(pdd.pa, "refresh_token", lambda: "token")
+    monkeypatch.setattr(pdd.pa, "get_cmr_collection_id", lambda **kw: "C1-PROV")
+    monkeypatch.setattr(pdd.pa, "create_citation_file", lambda *a, **k: None)
+    monkeypatch.setattr(pdd.pa, "get_search_results", lambda params, verbose=False: results)
+
+    def fake_download(url, output_path, retries=3):
+        with open(output_path, "wb") as f:
+            f.write(b"data")
+        if download_mtime is not None:
+            os.utime(output_path, (download_mtime, download_mtime))
+
+    monkeypatch.setattr(pdd.pa, "download_file", fake_download)
+
+
+def test_preserve_timestamp_flag_defaults_off_and_parses_true():
+    parser = pdd.create_parser()
+    base = ["-c", "C", "-d", "/data"]
+    assert parser.parse_args(base).preserve_timestamp is False
+    assert parser.parse_args(base + ["--preserve-timestamp"]).preserve_timestamp is True
+
+
+def test_no_preserve_timestamp_does_not_set_mtime_from_production_datetime(monkeypatch, tmp_path):
+    results = _preserve_results("2024-01-02T03:04:05.000Z")
+    _mock_pipeline(monkeypatch, tmp_path, results)  # fresh file, no backdated mtime
+    args = create_downloader_args(["-c", "C", "-d", str(tmp_path), "-sd", "2024-01-01T00:00:00Z",
+                                   "-ed", "2024-01-05T00:00:00Z"])
+    pdd.run(args)
+    target = tmp_path / "G1.nc"
+    assert target.exists()
+    epoch = calendar.timegm(_dtm(2024, 1, 2, 3, 4, 5).timetuple())
+    assert abs(os.path.getmtime(target) - epoch) > 60
+
+
+def test_preserve_timestamp_sets_mtime_to_production_datetime_epoch(monkeypatch, tmp_path):
+    results = _preserve_results("2024-01-02T03:04:05.000Z")
+    _mock_pipeline(monkeypatch, tmp_path, results)
+    args = create_downloader_args(["-c", "C", "-d", str(tmp_path), "-sd", "2024-01-01T00:00:00Z",
+                                   "-ed", "2024-01-05T00:00:00Z", "--preserve-timestamp"])
+    pdd.run(args)
+    target = tmp_path / "G1.nc"
+    expected = calendar.timegm(_dtm(2024, 1, 2, 3, 4, 5).timetuple())
+    assert int(os.path.getmtime(target)) == expected
+
+
+def test_preserve_timestamp_without_production_datetime_succeeds(monkeypatch, tmp_path):
+    results = _preserve_results(None)
+    _mock_pipeline(monkeypatch, tmp_path, results)
+    args = create_downloader_args(["-c", "C", "-d", str(tmp_path), "-sd", "2024-01-01T00:00:00Z",
+                                   "-ed", "2024-01-05T00:00:00Z", "--preserve-timestamp"])
+    pdd.run(args)  # must not raise
+    target = tmp_path / "G1.nc"
+    assert target.exists()
+    assert abs(os.path.getmtime(target) - calendar.timegm(_dtm(2024, 1, 2, 3, 4, 5).timetuple())) > 60
+
+
+def test_preserve_timestamp_calls_os_utime_with_epoch(monkeypatch, tmp_path):
+    results = _preserve_results("2024-01-02T03:04:05.000Z")
+    _mock_pipeline(monkeypatch, tmp_path, results)
+    calls = []
+    real_utime = os.utime
+
+    def spy_utime(path, times=None, *a, **k):
+        calls.append((str(path), times))
+        return real_utime(path, times, *a, **k)
+
+    monkeypatch.setattr(os, "utime", spy_utime)
+    args = create_downloader_args(["-c", "C", "-d", str(tmp_path), "-sd", "2024-01-01T00:00:00Z",
+                                   "-ed", "2024-01-05T00:00:00Z", "--preserve-timestamp"])
+    pdd.run(args)
+    expected = calendar.timegm(_dtm(2024, 1, 2, 3, 4, 5).timetuple())
+    assert any(t is not None and tuple(t) == (expected, expected) for _, t in calls)
+
+
 @pytest.mark.regression
 def test_downloader_temporal_and_granule_together():
     # Command: podaac-data-downloader -c TRPSDL2ALLCRSMGLOS -d data -p GES_DISC -sd 2020-01-01T00:00:00Z -ed 2020-01-02T23:59:59Z -gr *NH3*
