@@ -41,6 +41,7 @@ IPAddr = "127.0.0.1"  # socket.gethostbyname(hostname)
 
 def validate(args):
     if args.bbox is not None:
+        args.bbox = ''.join(args.bbox.split())
         bounds = args.bbox.split(',')
         if len(bounds) != 4:
             raise ValueError(
@@ -76,7 +77,7 @@ def validate(args):
         raise ValueError(
             "--end-date must be greater than or equal to --start-date.")
 
-    if 'minutes' in args:
+    if getattr(args, 'minutes', None):
         if args.minutes:
             try:
                 int(args.minutes)
