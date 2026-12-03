@@ -275,6 +275,43 @@ def validate(args):
     pa.validate(args2)
     return args2
 
+
+def _bbox_args(bbox):
+    from types import SimpleNamespace
+    return SimpleNamespace(
+        bbox=bbox, startDate=None, endDate=None, minutes=None,
+        cycle=False, dydoy=False, dymd=False, dy=False,
+        subset=False,
+    )
+
+
+def test_bbox_with_spaces_after_commas_is_accepted_and_normalized():
+    args = _bbox_args("-75.61, 38.4, 84.1, 50")
+    pa.validate(args)  # must not raise
+    assert args.bbox == "-75.61,38.4,84.1,50"
+
+
+@pytest.mark.parametrize("spaced", [
+    "  -75.61 ,38.4,  84.1,50  ",
+    " -75.61,38.4,84.1,50 ",
+    "-75.61 , 38.4 , 84.1 , 50",
+])
+def test_bbox_whitespace_ignored_and_matches_no_space_form(spaced):
+    args = _bbox_args(spaced)
+    pa.validate(args)
+    assert args.bbox == "-75.61,38.4,84.1,50"
+
+
+@pytest.mark.parametrize("bad", [
+    "1, 2, x, 4",
+    "1, 2, 3",
+    " 1 , 2 , 3 ",
+])
+def test_malformed_bbox_with_spaces_raises_bounds_error(bad):
+    args = _bbox_args(bad)
+    with pytest.raises(ValueError, match="Error parsing '--bounds'"):
+        pa.validate(args)
+
 @pytest.mark.regression
 def test_check_updates():
     version.parse(pa.get_latest_release())
