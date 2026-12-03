@@ -313,6 +313,119 @@ def test_get_latest_release_from_json():
 
 
 # ---------------------------------------------------------------------------
+# --subset behaviour in run()
+# ---------------------------------------------------------------------------
+
+from datetime import datetime as _dt
+
+
+def _subset_args(tmp_path, extra=None):
+    parser = pds.create_parser()
+    argv = ["-c", "C-SHORT", "-d", str(tmp_path), "--subset", "-m", "60", "-sd", "x"]
+    argv = ["-c", "C-SHORT", "-d", str(tmp_path), "--subset", "-m", "60"]
+    if extra:
+        argv += extra
+    return parser.parse_args(argv)
+
+
+def _granule(begin, cid="G1"):
+    return {
+        "meta": {"concept-id": cid, "native-id": cid + ".nc"},
+        "umm": {
+            "TemporalExtent": {"RangeDateTime": {"BeginningDateTime": begin}},
+            "RelatedUrls": [],
+            "CollectionReference": {},
+        },
+    }
+
+
+@pytest.fixture
+def subset_mocks(mocker):
+    mocker.patch.object(pa, "validate")
+    mocker.patch.object(pa, "refresh_token", return_value="tok")
+    mocker.patch.object(pa, "get_cmr_collection_id", return_value="C1-PROV")
+    mocker.patch.object(pa, "create_citation_file")
+    mocker.patch.object(pds.subsetting, "is_subsettable", return_value=True)
+    subset_mock = mocker.patch.object(pds.subsetting, "subset", return_value=(1, 0))
+    cmr_mock = mocker.patch.object(pds, "cmr_downloader", return_value=(0, 0, 0))
+    return {"subset": subset_mock, "cmr": cmr_mock}
+
+
+def test_subset_zero_granules_no_harmony_and_logs(tmp_path, mocker, caplog, subset_mocks):
+    mocker.patch.object(pa, "get_search_results",
+                        return_value={"hits": 0, "items": []})
+    subset_mock = subset_mocks["subset"]
+    args = _subset_args(tmp_path)
+    args.verbose = True
+    with caplog.at_level("INFO"):
+        pds.run(args)  # must not raise IndexError / SystemExit
+    subset_mock.assert_not_called()
+    assert "0 new granules found for C-SHORT since" in caplog.text
+
+
+def test_subset_start_date_passed_to_harmony(tmp_path, mocker, subset_mocks):
+    mocker.patch.object(pa, "get_search_results",
+                        return_value={"hits": 1, "items": [_granule("2024-01-02T03:04:05.000Z")]})
+    subset_mock = subset_mocks["subset"]
+    args = _subset_args(tmp_path, ["-sd", "2024-01-01T00:00:00Z", "-ed", "2024-01-05T00:00:00Z"])
+    pds.run(args)
+    kwargs = subset_mock.call_args.kwargs
+    assert kwargs["start_date_time"] == "2024-01-01T00:00:00Z"
+
+
+def test_subset_end_date_passed_to_harmony(tmp_path, mocker, subset_mocks):
+    mocker.patch.object(pa, "get_search_results",
+                        return_value={"hits": 1, "items": [_granule("2024-01-02T03:04:05.000Z")]})
+    subset_mock = subset_mocks["subset"]
+    args = _subset_args(tmp_path, ["-sd", "2024-01-01T00:00:00Z", "-ed", "2024-01-05T00:00:00Z"])
+    pds.run(args)
+    kwargs = subset_mock.call_args.kwargs
+    assert kwargs["end_date_time"] == "2024-01-05T00:00:00Z"
+
+
+def test_subset_no_start_date_uses_earliest_granule_begin_utc(tmp_path, mocker, subset_mocks):
+    items = [
+        _granule("2024-01-03T00:00:00.000Z", "G2"),
+        _granule("2024-01-02T03:04:05.000Z", "G1"),
+    ]
+    mocker.patch.object(pa, "get_search_results",
+                        return_value={"hits": 2, "items": items})
+    subset_mock = subset_mocks["subset"]
+    args = _subset_args(tmp_path, ["-ed", "2024-01-05T00:00:00Z"])
+    pds.run(args)
+    kwargs = subset_mock.call_args.kwargs
+    assert kwargs["start_date_time"] == "2024-01-02T03:04:05Z"
+
+
+def test_subset_no_end_date_uses_pre_search_timestamp(tmp_path, mocker, subset_mocks):
+    fixed_now = _dt(2024, 6, 1, 12, 0, 0)
+
+    class _FrozenDatetime(_dt):
+        @classmethod
+        def utcnow(cls):
+            return fixed_now
+
+    mocker.patch.object(pds, "datetime", _FrozenDatetime)
+    mocker.patch.object(pa, "get_search_results",
+                        return_value={"hits": 1, "items": [_granule("2024-01-02T03:04:05.000Z")]})
+    subset_mock = subset_mocks["subset"]
+    args = _subset_args(tmp_path, ["-sd", "2024-01-01T00:00:00Z"])
+    pds.run(args)
+    kwargs = subset_mock.call_args.kwargs
+    assert kwargs["end_date_time"] == "2024-06-01T12:00:00Z"
+
+
+def test_no_subset_never_calls_harmony(tmp_path, mocker, subset_mocks):
+    mocker.patch.object(pa, "get_search_results",
+                        return_value={"hits": 1, "items": [_granule("2024-01-02T03:04:05.000Z")]})
+    parser = pds.create_parser()
+    args = parser.parse_args(["-c", "C-SHORT", "-d", str(tmp_path), "-m", "60"])
+    pds.run(args)
+    subset_mocks["subset"].assert_not_called()
+    subset_mocks["cmr"].assert_called_once()
+
+
+# ---------------------------------------------------------------------------
 # UAT / production CMR endpoint selection tests
 # ---------------------------------------------------------------------------
 
