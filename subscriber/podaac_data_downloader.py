@@ -215,6 +215,7 @@ def cmr_downloader(args, token, data_path):
             'from -dc, -dy, -dydoy, or -dymd'
         )
 
+    ts_shift = 0
     if args.offset:
         ts_shift = timedelta(hours=int(args.offset))
 
