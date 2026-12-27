@@ -13,9 +13,9 @@ $> podaac-data-subscriber -h
                       The directory where data products will be downloaded.
 -f, --force           Flag to force downloading files that are listed in CMR query, even if the file exists and checksum matches
 -sd STARTDATE, --start-date STARTDATE
-                      The ISO date time after which data should be retrieved. For Example, --start-date 2021-01-14T00:00:00Z
+                      Start of the time range in UTC. Use YYYY-MM-DD (defaults to 00:00:00) or YYYY-MM-DDTHH:MM:SSZ.
 -ed ENDDATE, --end-date ENDDATE
-                      The ISO date time before which data should be retrieved. For Example, --end-date 2021-01-14T00:00:00Z
+                      End of the time range in UTC. Use YYYY-MM-DD (defaults to 23:59:59) or YYYY-MM-DDTHH:MM:SSZ.
 -b BBOX, --bounds BBOX
                       The bounding rectangle to filter result in. Format is W Longitude,S Latitude,E Longitude,N Latitude without spaces. Due to an issue with parsing arguments, to use this command, please use the -b="-180,-90,180,90" syntax when calling from the command line.
                       Default: "-180,-90,180,90".
@@ -59,9 +59,9 @@ And one of
 
 ```
 -sd STARTDATE, --start-date STARTDATE
-                      The ISO date time before which data should be retrieved. For Example, --start-date 2021-01-14T00:00:00Z
+                      Start of the time range in UTC. Use YYYY-MM-DD (defaults to 00:00:00) or YYYY-MM-DDTHH:MM:SSZ.
 -ed ENDDATE, --end-date ENDDATE
-                      The ISO date time after which data should be retrieved. For Example, --end-date 2021-01-14T00:00:00Z
+                      End of the time range in UTC. Use YYYY-MM-DD (defaults to 23:59:59) or YYYY-MM-DDTHH:MM:SSZ.
 -m MINUTES, --minutes MINUTES
                       How far back in time, in minutes, should the script look for data. If running this script as a cron, this value should be equal to or greater than how often your cron runs.                    
 ```

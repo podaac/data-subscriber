@@ -58,6 +58,20 @@ def parse_production_datetime_epoch(value):
 
 IPAddr = "127.0.0.1"  # socket.gethostbyname(hostname)
 
+
+def _parse_date_bound(value, option, default_time):
+    if not value:
+        return value, None
+
+    timestamp = value + default_time if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) else value
+    try:
+        return timestamp, datetime.strptime(timestamp, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        raise ValueError(
+            f"Error parsing '{option}' date: {value}. Use YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ."
+        ) from None
+
+
 def validate(args):
     if args.bbox is not None:
         args.bbox = ''.join(args.bbox.split())
@@ -74,23 +88,8 @@ def validate(args):
         if num_bounds[1] > num_bounds[3]:
             raise ValueError('Error parsing "--bounds": S Latitude must be <= N Latitude')
 
-
-    start = None
-    end = None
-
-    if args.startDate:
-        try:
-            start = datetime.strptime(args.startDate, '%Y-%m-%dT%H:%M:%SZ')
-        except ValueError:
-            raise ValueError(
-                "Error parsing '--start-date' date: " + args.startDate + ". Format must be like 2021-01-14T00:00:00Z")  # noqa E501
-
-    if args.endDate:
-        try:
-            end = datetime.strptime(args.endDate, '%Y-%m-%dT%H:%M:%SZ')
-        except ValueError:
-            raise ValueError(
-                "Error parsing '--end-date' date: " + args.endDate + ". Format must be like 2021-01-14T00:00:00Z")  # noqa E501
+    args.startDate, start = _parse_date_bound(args.startDate, "--start-date", "T00:00:00Z")
+    args.endDate, end = _parse_date_bound(args.endDate, "--end-date", "T23:59:59Z")
 
     if start is not None and end is not None and start > end:
         raise ValueError(
