@@ -1,3 +1,4 @@
+from subscriber import podaac_data_downloader as pdd
 from subscriber import podaac_data_subscriber as pds
 from subscriber import podaac_access as pa
 
@@ -146,6 +147,43 @@ def test_update_format_change(cleanup_update_test):
     assert pds.get_update_file(data_dir_with_updates, collection_name_does_not_exist) == data_dir_with_updates+"/.update"
     assert pds.get_update_file(data_dir_with_updates, collection_name_exists) == data_dir_with_updates+'/.update__' + collection_name_exists
 
+
+@pytest.mark.parametrize("cli", [pds, pdd])
+def test_date_only_range(cli):
+    args = cli.create_parser().parse_args([
+        "-c", "dataset", "-d", "/data", "--start-date", "2024-02-29", "--end-date", "2024-02-29",
+    ])
+    pa.validate(args)
+    cli.validate(args)
+    assert pa.get_temporal_range(args.startDate, args.endDate, None) == "2024-02-29T00:00:00Z,2024-02-29T23:59:59Z"
+
+
+def test_date_only_bounds():
+    args = validate(["-c", "dataset", "-d", "/data", "-sd", "2020-01-01", "-ed", "2021-01-01T12:34:56Z"])
+    assert args.startDate == "2020-01-01T00:00:00Z"
+    assert args.endDate == "2021-01-01T12:34:56Z"
+
+    args = validate(["-c", "dataset", "-d", "/data", "-sd", "2021-01-01T12:34:56Z", "-ed", "2021-01-01"])
+    assert args.startDate == "2021-01-01T12:34:56Z"
+    assert args.endDate == "2021-01-01T23:59:59Z"
+
+    with pytest.raises(ValueError, match="--end-date must be greater than or equal to --start-date"):
+        validate(["-c", "dataset", "-d", "/data", "-sd", "2021-01-02", "-ed", "2021-01-01"])
+
+
+def test_single_date_bound():
+    argv = ["-c", "dataset", "-d", "/data", "-ed", "2024-02-29"]
+    args = validate(argv)
+    pds.validate(args)
+    assert args.startDate is False
+    assert args.endDate == "2024-02-29T23:59:59Z"
+
+    args = pdd.create_parser().parse_args(argv)
+    pa.validate(args)
+    with pytest.raises(ValueError, match="Both --start-date and --end-date must be specified"):
+        pdd.validate(args)
+
+
 def test_validate():
     # work
     a = validate(["-c", "viirs", "-d", "/data"])
@@ -197,11 +235,11 @@ def test_validate():
     a = validate(["-c", "dataset", "-d", "/data", "-p", "ANEWCLOUD"])
     assert a.provider == 'ANEWCLOUD'
 
-    with pytest.raises(ValueError):
-        a = validate(["-c", "dataset", "-d", "/data", "-sd", "2020-01-01", "-ed", "2021-01-01T00:00:00Z"])
+    with pytest.raises(ValueError, match="--start-date"):
+        validate(["-c", "dataset", "-d", "/data", "-sd", "2023-02-29", "-ed", "2024-01-01T00:00:00Z"])
 
-    with pytest.raises(ValueError):
-        a = validate(["-c", "dataset", "-d", "/data", "-sd", "2020-01-01T00:00:00Z", "-ed", "2021-01-01"])
+    with pytest.raises(ValueError, match="--end-date"):
+        validate(["-c", "dataset", "-d", "/data", "-sd", "2020-01-01T00:00:00Z", "-ed", "2021-01-01T12:00"])
 
     with pytest.raises(ValueError):
         a = validate(["-c", "viirs", "-d", "/data", "-b=-180,-90,180,90anc", "-m", "100"])

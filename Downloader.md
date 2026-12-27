@@ -17,9 +17,9 @@ optional arguments:
   --cycle SEARCH_CYCLES
                         Cycle number for determining downloads. can be repeated for multiple cycles
   -sd STARTDATE, --start-date STARTDATE
-                        The ISO date time after which data should be retrieved. For Example, --start-date 2021-01-14T00:00:00Z
+                        Start of the time range in UTC. Use YYYY-MM-DD (defaults to 00:00:00) or YYYY-MM-DDTHH:MM:SSZ.
   -ed ENDDATE, --end-date ENDDATE
-                        The ISO date time before which data should be retrieved. For Example, --end-date 2021-01-14T00:00:00Z
+                        End of the time range in UTC. Use YYYY-MM-DD (defaults to 23:59:59) or YYYY-MM-DDTHH:MM:SSZ.
   -f, --force           Flag to force downloading files that are listed in CMR query, even if the file exists and checksum matches
   -b BBOX, --bounds BBOX
                         The bounding rectangle to filter result in. Format is W Longitude,S Latitude,E Longitude,N Latitude without spaces. Due to an issue with parsing arguments, to use this command, please use the -b="-180,-90,180,90" syntax when calling from the command line.
@@ -62,13 +62,13 @@ To run the script, the following parameters are required:
                         The directory where data products will be downloaded.
 ```
 
-And one of
+Date range or cycle options
 
 ```
 -sd STARTDATE, --start-date STARTDATE
-                      The ISO date time before which data should be retrieved. For Example, --start-date 2021-01-14T00:00:00Z
+                      Start of the time range in UTC. Use YYYY-MM-DD (defaults to 00:00:00) or YYYY-MM-DDTHH:MM:SSZ.
 -ed ENDDATE, --end-date ENDDATE
-                      The ISO date time after which data should be retrieved. For Example, --end-date 2021-01-14T00:00:00Z
+                      End of the time range in UTC. Use YYYY-MM-DD (defaults to 23:59:59) or YYYY-MM-DDTHH:MM:SSZ.
 --cycle SEARCH_CYCLES
                       Cycle number for determining downloads. can be repeated for multiple cycles                
 ```
@@ -78,7 +78,7 @@ And one of
 
 `OUTPUTDIRECTORY` is the directory in which files will be downloaded. It's customary to set this to a data directory and include the collection shortname as part of the path so if you run multiple subscribers, the data are not dumped into the same directory.
 
-One last required item is a time entry, one of `--start-date`, `--end-date`, or `--cycle` must be specified. This is done so that a time is explicitly requested, and fewer assumptions are made about how the users is running the downloader.
+For a date range, supply both `--start-date` and `--end-date`. To request a single UTC day, use the same date for both, for example `-sd 2024-02-29 -ed 2024-02-29`.
 
 The Script will login to CMR and the PO.DAAC Archive using a **netrc** file. See Note 1 for more information on setting this up.
 
